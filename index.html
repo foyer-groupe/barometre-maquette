@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Maquette protégée</title>
+<link rel="icon" href="data:,">
+<style>
+*, ::before, ::after { box-sizing: border-box; }
+html { background: #0A1A45; color: #fff; font: 400 1.0625rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%; }
+body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; min-height: 100vh; min-height: 100dvh; margin: 0; padding: 32px clamp(20px, 8vw, 120px); }
+main { width: min(100%, 400px); min-width: 0; }
+h1 { margin: 0 0 8px; font-size: clamp(1.75rem, 1.4rem + 2vw, 2.75rem); font-weight: 700; line-height: 1.1; letter-spacing: -.02em; }
+p { margin: 0; }
+.intro { color: #C9D1E6; }
+form { margin-top: 32px; }
+label { display: block; margin-bottom: 8px; font-weight: 600; }
+.champ { display: flex; border: 1.5px solid #8C9AC0; border-radius: 10px; background: #fff; }
+.champ:focus-within { border-color: #FFE100; box-shadow: 0 0 0 2px #FFE100; }
+input { flex: 1; min-width: 0; min-height: 52px; padding: 0 14px; border: 0; border-radius: 10px; outline: 0; background: none; color: #0A1A45; font: inherit; }
+.voir { flex: none; min-width: 76px; min-height: 52px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: #0A1A45; font: inherit; font-size: .9375rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.voir:focus-visible { outline: 2px solid #0A1A45; outline-offset: -4px; }
+.ouvrir { min-height: 52px; margin-top: 16px; padding: 0 28px; border: 0; border-radius: 10px; background: #FFE100; color: #0A1A45; font: inherit; font-weight: 700; white-space: nowrap; cursor: pointer; transition: transform 140ms cubic-bezier(.23, 1, .32, 1); }
+.ouvrir:hover { background: #FFEB52; }
+.ouvrir:active { transform: scale(.97); }
+.ouvrir:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.ouvrir[aria-disabled="true"] { opacity: .7; cursor: progress; }
+.message { min-height: 1.5em; margin-top: 12px; color: #FFC2B8; }
+@media (prefers-reduced-motion: reduce) { .ouvrir { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Maquette protégée</h1>
+  <p class="intro">Entrez le code reçu avec le lien.</p>
+  <form novalidate>
+    <label for="code">Code</label>
+    <div class="champ"><input id="code" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="message"><button type="button" class="voir" aria-controls="code">Afficher</button></div>
+    <button type="submit" class="ouvrir">Ouvrir la maquette</button>
+    <p class="message" id="message" role="alert"></p>
+  </form>
+</main>
+<script>
+(() => {
+  const SEL = "ma8AEfKtzGz/mlQyspDw3g==", TOURS = Number("600000");
+  const $ = s => document.querySelector(s), champ = $("#code"), bouton = $(".ouvrir"), voir = $(".voir"), message = $("#message");
+  // Adresse du dossier publié : /barometre-maquette/ sur GitHub Pages, / en local. Toutes les pages sont à sa racine.
+  const racine = new URL("./", location.href).pathname;
+  const octets = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+  const base = () => new Promise((ok, non) => { const r = indexedDB.open("porte", 1); r.onupgradeneeded = () => r.result.createObjectStore("c"); r.onsuccess = () => ok(r.result); r.onerror = () => non(r.error); });
+  const cleGardee = async v => { const b = await base(); return new Promise((ok, non) => { const t = b.transaction("c", v ? "readwrite" : "readonly"), r = v ? t.objectStore("c").put(v, "octets") : t.objectStore("c").get("octets"); t.oncomplete = () => ok(r.result); t.onerror = () => non(t.error); }); };
+  const dechiffrer = async (cle, nom, options) => {
+    const r = await fetch(racine + "f/" + nom, options);
+    if (!r.ok) throw new Error("reseau");
+    const t = new Uint8Array(await r.arrayBuffer());
+    return crypto.subtle.decrypt({ name: "AES-GCM", iv: t.subarray(0, 12) }, cle, t.subarray(12));
+  };
+  // Le bon code rend de quoi lire les fichiers ; un mauvais ne sait pas ouvrir l'inventaire.
+  const bonne = async brute => {
+    const cle = await crypto.subtle.importKey("raw", brute, "AES-GCM", false, ["decrypt"]);
+    try {
+      const inventaire = JSON.parse(new TextDecoder().decode(await dechiffrer(cle, "inventaire", { cache: "no-store" })));
+      return { noms: Object.keys(inventaire), lire: async n => new Blob([await dechiffrer(cle, inventaire[n][0])], { type: inventaire[n][1] }) };
+    } catch (e) { if (e.name === "OperationError") return null; throw e; }
+  };
+  // Décoratif : s'il échoue, on ouvre la maquette sans lui.
+  const patienter = async acces => {
+    try { const { charger } = await import(URL.createObjectURL(await acces.lire("_chargement.js"))); await charger({ ...acces, depuis: bouton }); } catch { /* tant pis */ }
+  };
+  const inscrire = () => navigator.serviceWorker.register(racine + "sw.js", { scope: racine });
+  const entrer = async () => {
+    await inscrire();
+    const s = (await navigator.serviceWorker.ready).active;
+    await new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = ok; s.postMessage("relire", [c.port2]); setTimeout(ok, 1500); });
+    location.reload();
+  };
+  const possible = window.isSecureContext && "serviceWorker" in navigator && window.crypto?.subtle && window.indexedDB;
+  const ailleurs = "Ce navigateur ne peut pas ouvrir la maquette. Copiez le lien dans Safari, Chrome ou Edge, hors navigation privée.";
+  if (!possible) { message.textContent = ailleurs; bouton.hidden = true; return; }
+
+  voir.addEventListener("click", () => { const clair = champ.type === "password"; champ.type = clair ? "text" : "password"; voir.textContent = clair ? "Masquer" : "Afficher"; champ.focus(); });
+  champ.addEventListener("input", () => { message.textContent = ""; champ.removeAttribute("aria-invalid"); });
+  let occupe = false;
+  const etat = v => { occupe = v; bouton.setAttribute("aria-disabled", String(v)); bouton.textContent = v ? "Ouverture…" : "Ouvrir la maquette"; };
+  const refuser = t => { etat(false); message.textContent = t; champ.setAttribute("aria-invalid", "true"); champ.focus(); champ.select(); };
+  $("form").addEventListener("submit", async e => {
+    e.preventDefault();
+    if (occupe) return;
+    const code = champ.value.normalize("NFC").trim().toLowerCase().replace(/\s+/g, " ");
+    if (!code) return refuser("Entrez le code pour continuer.");
+    message.textContent = ""; etat(true);
+    try {
+      const brut = await crypto.subtle.importKey("raw", new TextEncoder().encode(code), "PBKDF2", false, ["deriveBits"]);
+      const cle = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: octets(SEL), iterations: TOURS, hash: "SHA-256" }, brut, 256); // en octets, voir sw.js
+      const acces = await bonne(cle);
+      if (!acces) return refuser("Ce code n’est pas le bon. Vérifiez-le et réessayez.");
+      try { await cleGardee(cle); sessionStorage.removeItem("porte"); await Promise.all([inscrire(), patienter(acces)]); await entrer(); } catch { refuser(ailleurs); }
+    } catch { refuser("La connexion a échoué. Réessayez dans un instant."); }
+  });
+
+  // Code déjà donné sur cet appareil (rechargement forcé, service arrêté) : on rouvre sans le redemander (une fois par quart de minute, pour ne jamais tourner en boucle).
+  (async () => {
+    try {
+      const cle = await cleGardee();
+      const dernier = Number(sessionStorage.getItem("porte")) || 0;
+      if (cle && Date.now() - dernier > 15000 && await bonne(cle)) { sessionStorage.setItem("porte", String(Date.now())); etat(true); await entrer(); }
+    } catch { etat(false); }
+  })();
+})();
+</script>
+</body>
+</html>
